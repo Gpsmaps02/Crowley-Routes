@@ -1,0 +1,543 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Drop Routes</title>
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+<style>
+/* Layout: list panel on the left, full-height map on the right; on phones the map sits on top and the list scrolls below. */
+:root{
+  --bg:#f3f4f1; --panel:#ffffff; --ink:#18222b; --muted:#64717c; --line:#dde2df;
+  --route:#1a6ef5; --ok:#1f8f55; --warn:#b4470f; --soft:#eef1ee;
+  color-scheme:light;
+}
+@media (prefers-color-scheme: dark){
+  :root{ --bg:#10151a; --panel:#182027; --ink:#e7edf1; --muted:#92a0aa; --line:#2a353d;
+         --route:#5b9bff; --ok:#43c283; --warn:#f08a5d; --soft:#212b33; color-scheme:dark; }
+}
+*{box-sizing:border-box}
+html,body{height:100%;margin:0}
+body{font:15px/1.4 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;background:var(--bg);color:var(--ink);display:flex;flex-direction:column}
+button,input,select{font:inherit;color:inherit}
+button{cursor:pointer}
+:focus-visible{outline:3px solid var(--route);outline-offset:2px}
+
+header{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;
+  padding:calc(10px + env(safe-area-inset-top,0px)) max(16px,env(safe-area-inset-right,0px)) 10px max(16px,env(safe-area-inset-left,0px));
+  background:var(--panel);border-bottom:1px solid var(--line)}
+.brand{display:flex;align-items:center;gap:10px;min-width:0}
+.mark{width:26px;height:6px;border-radius:3px;background:var(--route);box-shadow:0 0 0 2px var(--panel),0 0 0 3px var(--line)}
+h1{font-size:17px;margin:0;letter-spacing:.01em}
+.badge{font-size:11px;text-transform:uppercase;letter-spacing:.08em;padding:3px 8px;border-radius:99px;background:var(--soft);color:var(--muted);border:1px solid var(--line)}
+.hactions{display:flex;gap:8px}
+.hactions button,.row button,.toggle,dialog button{min-height:40px;padding:0 14px;border-radius:8px;border:1px solid var(--line);background:var(--panel)}
+button.primary{background:var(--route);border-color:var(--route);color:#fff}
+button[aria-pressed="true"]{background:var(--ink);color:var(--panel);border-color:var(--ink)}
+button:disabled{opacity:.45;cursor:default}
+button.danger.armed,.ico.armed{background:var(--warn);border-color:var(--warn);color:#fff}
+
+main{flex:1;min-height:0;display:grid;grid-template-columns:minmax(320px,410px) 1fr;grid-template-rows:minmax(0,1fr)}
+#panel{grid-column:1;grid-row:1;overflow:auto;background:var(--panel);border-right:1px solid var(--line);padding-bottom:env(safe-area-inset-bottom,0px)}
+#map{grid-column:2;grid-row:1;min-height:0;background:var(--soft)}
+@media (max-width:760px){
+  main{grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(220px,42%) minmax(0,1fr)}
+  #map{grid-column:1;grid-row:1}
+  #panel{grid-column:1;grid-row:2;border-right:0;border-top:1px solid var(--line)}
+}
+body.carrier .dispatcher-only{display:none!important}
+body:not(.carrier) .carrier-only{display:none!important}
+
+section.bar,section.add{padding:12px max(16px,env(safe-area-inset-left,0px));border-bottom:1px solid var(--line);display:grid;gap:8px}
+.row{display:flex;gap:8px}
+.row>select,.row>input{flex:1;min-width:0}
+select,input[type=text],input[type=search],input:not([type]),input[type=url]{min-height:40px;padding:0 10px;border-radius:8px;border:1px solid var(--line);background:var(--bg)}
+.summary{font-size:13px;color:var(--muted);display:flex;flex-wrap:wrap;gap:4px 12px;min-height:18px}
+.summary .warn{color:var(--warn)}
+.toggle{text-align:left}
+.results{list-style:none;margin:0;padding:0;display:grid;gap:4px}
+.results button{width:100%;text-align:left;padding:8px 10px;border-radius:8px;border:1px solid var(--line);background:var(--soft);min-height:40px}
+.results .msg{font-size:13px;color:var(--muted)}
+
+.stops{list-style:none;margin:0;padding:0}
+.stop{display:grid;grid-template-columns:auto 1fr auto;gap:10px;align-items:start;padding:12px max(16px,env(safe-area-inset-left,0px));border-bottom:1px solid var(--line)}
+.stop.done .label-text{text-decoration:line-through;color:var(--muted)}
+.num{width:30px;height:30px;border-radius:50%;background:#14202b;color:#fff;display:grid;place-items:center;font-weight:700;font-size:13px;margin-top:2px}
+.stop.done .num{background:var(--ok)}
+.fields{display:grid;gap:6px;min-width:0}
+.fields input{width:100%;min-height:36px}
+.fields input.label{font-weight:600}
+.label-text{font-weight:600;overflow-wrap:anywhere}
+.addr-text,.note-text{font-size:13px;color:var(--muted);overflow-wrap:anywhere}
+.note-text{color:var(--ink);background:var(--soft);padding:6px 8px;border-radius:6px}
+.acts{display:grid;grid-template-columns:repeat(2,38px);gap:6px}
+.ico{width:38px;height:38px;border-radius:8px;border:1px solid var(--line);background:var(--panel);padding:0;font-size:13px}
+.nav{display:inline-grid;place-items:center;min-height:40px;padding:0 12px;border-radius:8px;background:var(--route);color:#fff;text-decoration:none;font-weight:600;font-size:13px}
+.chk{display:grid;gap:8px;justify-items:center}
+.chk input{width:26px;height:26px;margin:0;accent-color:var(--ok)}
+.carrier .stop{grid-template-columns:auto auto 1fr auto}
+.empty{padding:20px max(16px,env(safe-area-inset-left,0px));color:var(--muted)}
+.foot{padding:14px max(16px,env(safe-area-inset-left,0px));font-size:13px;color:var(--muted);display:grid;gap:4px}
+
+.pin-wrap{background:none;border:0}
+.pin{width:30px;height:30px;border-radius:50%;background:#14202b;color:#fff;border:3px solid #fff;box-shadow:0 1px 5px rgba(0,0,0,.5);display:grid;place-items:center;font:700 13px/1 system-ui,sans-serif}
+.pin.done{background:#1f8f55}
+.leaflet-popup-content{font:14px/1.4 system-ui,sans-serif;color:#18222b}
+.pop .popnote{margin-top:6px;padding:6px 8px;background:#eef1ee;border-radius:6px}
+
+dialog{width:min(92vw,520px);border:1px solid var(--line);border-radius:14px;background:var(--panel);color:var(--ink);padding:0}
+dialog::backdrop{background:rgba(10,16,22,.55)}
+.dlg{padding:18px;display:grid;gap:14px}
+.dlg h2{margin:0;font-size:17px}
+.dlg h3{margin:0;font-size:13px;text-transform:uppercase;letter-spacing:.08em;color:var(--muted)}
+.dlg p{margin:0;font-size:13px;color:var(--muted)}
+.dlg label.pick{display:flex;gap:8px;align-items:center;min-height:32px}
+.dlg textarea{width:100%;min-height:84px;border-radius:8px;border:1px solid var(--line);background:var(--bg);padding:8px;font:12px/1.4 ui-monospace,Menlo,monospace;resize:vertical;color:var(--ink)}
+.dlg .row{flex-wrap:wrap}
+.fatal{padding:28px max(16px,env(safe-area-inset-left,0px));font-size:16px}
+@media (prefers-reduced-motion: reduce){*{scroll-behavior:auto!important;transition:none!important;animation:none!important}}
+</style>
+</head>
+<body>
+<header>
+  <div class="brand"><span class="mark" aria-hidden="true"></span><h1>Drop Routes</h1><span id="badge" class="badge"></span></div>
+  <div class="hactions">
+    <button id="locBtn" type="button" aria-pressed="false">My location</button>
+    <button id="shareBtn" type="button" class="primary dispatcher-only">Share &amp; backup</button>
+  </div>
+</header>
+
+<main>
+  <div id="map" role="application" aria-label="Map"></div>
+  <aside id="panel">
+    <section class="bar">
+      <div class="row">
+        <select id="routeSel" aria-label="Route"></select>
+        <button id="newRoute" type="button" class="dispatcher-only">+ Route</button>
+      </div>
+      <div class="row dispatcher-only">
+        <input id="routeName" type="text" maxlength="60" aria-label="Route name">
+        <button id="delRoute" type="button" class="danger">Delete route</button>
+      </div>
+      <div id="summary" class="summary" aria-live="polite"></div>
+    </section>
+
+    <section class="add dispatcher-only">
+      <form id="searchForm" class="row">
+        <input id="q" type="search" placeholder="Search an address to add a drop" autocomplete="off" aria-label="Search an address">
+        <button type="submit">Find</button>
+      </form>
+      <ul id="results" class="results"></ul>
+      <button id="tapMode" type="button" class="toggle" aria-pressed="false">Tap map to add a drop: off</button>
+    </section>
+
+    <ol id="stops" class="stops"></ol>
+
+    <section class="foot carrier-only">
+      <div id="sentAt"></div>
+      <div>This is a read-only copy. Delivered ticks are saved on this device only.</div>
+    </section>
+  </aside>
+</main>
+
+<dialog id="share">
+  <div class="dlg">
+    <h2>Share &amp; backup</h2>
+    <h3>Carrier link</h3>
+    <p>Carriers open the link and see the routes you pick. They can switch routes, tick off drops and get directions. They cannot add, move or remove anything.</p>
+    <div id="shareRoutes"></div>
+    <label for="baseUrl" style="font-size:13px">Web address where this app is hosted</label>
+    <input id="baseUrl" type="url" placeholder="https://yourname.github.io/routes/" autocomplete="off">
+    <textarea id="linkOut" readonly aria-label="Carrier link"></textarea>
+    <div class="row">
+      <button id="copyLink" type="button" class="primary" disabled>Copy link</button>
+      <span id="linkInfo" style="align-self:center;font-size:13px;color:var(--muted)"></span>
+    </div>
+    <p>After you change a drop, copy a fresh link and send it again. Old links keep showing the old routes.</p>
+    <h3>Backup</h3>
+    <p>Your routes live in this browser. Download a backup now and then, or to move them to another device.</p>
+    <div class="row">
+      <button id="backupBtn" type="button">Download backup</button>
+      <label class="pick"><input id="restoreFile" type="file" accept="application/json,.json" aria-label="Restore from a backup file"></label>
+    </div>
+    <p id="backupMsg" aria-live="polite">Restoring replaces every route in this browser.</p>
+    <div class="row"><button id="closeShare" type="button">Close</button></div>
+  </div>
+</dialog>
+
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script>
+(() => {
+'use strict';
+const $ = s => document.querySelector(s);
+const ROUTE = '#1a6ef5';
+const LS = 'dropRoutes.v1', LS_DONE = 'dropRoutes.done', LS_BASE = 'dropRoutes.base';
+const uid = () => Math.random().toString(36).slice(2, 8);
+
+function h(tag, props = {}, ...kids) {
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(props)) {
+    if (k === 'class') e.className = v;
+    else if (k === 'text') e.textContent = v;
+    else if (k.startsWith('on')) e.addEventListener(k.slice(2), v);
+    else if (v === true) e.setAttribute(k, '');
+    else if (v !== false && v != null) e.setAttribute(k, v);
+  }
+  for (const c of kids.flat()) if (c != null) e.append(c);
+  return e;
+}
+const lsGet = k => { try { return localStorage.getItem(k); } catch { return null; } };
+const lsSet = (k, v) => { try { localStorage.setItem(k, v); } catch {} };
+
+function cleanRoutes(arr) {
+  if (!Array.isArray(arr)) return [];
+  return arr.map(r => ({
+    id: String(r && r.id || uid()).slice(0, 24),
+    name: String(r && r.name || 'Route').slice(0, 60),
+    stops: (Array.isArray(r && r.stops) ? r.stops : []).map(s => ({
+      id: String(s && s.id || uid()).replace(/[^\w-]/g, '').slice(0, 24) || uid(),
+      lat: Number(s && s.lat), lng: Number(s && s.lng),
+      label: String(s && s.label || '').slice(0, 80),
+      address: String(s && s.address || '').slice(0, 300),
+      note: String(s && s.note || '').slice(0, 500)
+    })).filter(s => isFinite(s.lat) && isFinite(s.lng) && Math.abs(s.lat) <= 90 && Math.abs(s.lng) <= 180)
+  }));
+}
+
+/* ---------- sharing: routes travel inside the link ---------- */
+const b64e = u8 => { let s = ''; for (let i = 0; i < u8.length; i++) s += String.fromCharCode(u8[i]); return btoa(s).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, ''); };
+const b64d = s => { s = s.replace(/-/g, '+').replace(/_/g, '/'); while (s.length % 4) s += '='; return Uint8Array.from(atob(s), c => c.charCodeAt(0)); };
+async function pipe(u8, stream) { const w = stream.writable.getWriter(); w.write(u8); w.close(); return new Uint8Array(await new Response(stream.readable).arrayBuffer()); }
+
+async function makeLink(base, ids) {
+  const data = { t: Date.now(), r: state.routes.filter(r => ids.includes(r.id)).map(r => ({
+    i: r.id, n: r.name,
+    s: r.stops.map(s => [s.id, +s.lat.toFixed(6), +s.lng.toFixed(6), s.label, s.address, s.note])
+  })) };
+  const json = new TextEncoder().encode(JSON.stringify(data));
+  if (window.CompressionStream) return base + '#c=' + b64e(await pipe(json, new CompressionStream('deflate-raw')));
+  return base + '#j=' + b64e(json);
+}
+async function readShared() {
+  const m = location.hash.match(/^#([cj])=([\w-]+)$/);
+  if (!m) return null;
+  try {
+    let u8 = b64d(m[2]);
+    if (m[1] === 'c') u8 = await pipe(u8, new DecompressionStream('deflate-raw'));
+    const d = JSON.parse(new TextDecoder().decode(u8));
+    return { t: Number(d.t) || 0, routes: cleanRoutes(d.r.map(r => ({
+      id: r.i, name: r.n,
+      stops: r.s.map(a => ({ id: a[0], lat: a[1], lng: a[2], label: a[3], address: a[4], note: a[5] }))
+    }))) };
+  } catch { return { error: true }; }
+}
+
+/* ---------- state ---------- */
+let carrier = false, shared = null, activeId = null;
+let state = { routes: [] };
+let done = new Set();
+const routes = () => carrier ? shared.routes : state.routes;
+const cur = () => routes().find(r => r.id === activeId) || routes()[0];
+const save = () => { if (!carrier) lsSet(LS, JSON.stringify({ routes: state.routes })); };
+
+/* ---------- map ---------- */
+const map = L.map('map').setView([39.5, -98.35], 4);
+L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+  maxZoom: 19,
+  attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'
+}).addTo(map);
+const routeLayer = L.layerGroup().addTo(map);
+const markerLayer = L.layerGroup().addTo(map);
+let markerRefs = [];
+
+function popupNode(s, i) {
+  const d = h('div', { class: 'pop' }, h('strong', { text: (i + 1) + '. ' + (s.label || 'Drop') }));
+  if (s.address) d.append(h('div', { text: s.address }));
+  if (s.note) d.append(h('div', { class: 'popnote', text: s.note }));
+  return d;
+}
+function drawMarkers() {
+  markerLayer.clearLayers(); markerRefs = [];
+  const r = cur(); if (!r) return;
+  r.stops.forEach((s, i) => {
+    const isDone = carrier && done.has(s.id);
+    const icon = L.divIcon({ className: 'pin-wrap', html: '<div class="pin' + (isDone ? ' done' : '') + '">' + (i + 1) + '</div>', iconSize: [30, 30], iconAnchor: [15, 15], popupAnchor: [0, -14] });
+    const m = L.marker([s.lat, s.lng], { icon, draggable: !carrier, title: s.label || ('Drop ' + (i + 1)) });
+    m.bindPopup(() => popupNode(s, i));
+    if (!carrier) m.on('dragend', () => { const p = m.getLatLng(); s.lat = p.lat; s.lng = p.lng; save(); updateRoute(); });
+    m.addTo(markerLayer); markerRefs.push(m);
+  });
+}
+function fitRoute() {
+  const r = cur(); if (!r || !r.stops.length) return;
+  const b = L.latLngBounds(r.stops.map(s => [s.lat, s.lng]));
+  map.fitBounds(b, { padding: [40, 40], maxZoom: 16 });
+}
+
+/* ---------- road route (blue line) ---------- */
+const cache = new Map();
+let routeAbort = null, routeTimer = null, lastRes = null, lastFail = false;
+
+async function roadRoute(pts, signal) {
+  const key = pts.map(p => p.join()).join(';');
+  if (cache.has(key)) return cache.get(key);
+  const line = []; let dist = 0, dur = 0;
+  for (let i = 0; i < pts.length - 1; i += 39) {
+    const chunk = pts.slice(i, i + 40);
+    const q = chunk.map(p => p[1] + ',' + p[0]).join(';');
+    const res = await fetch('https://router.project-osrm.org/route/v1/driving/' + q + '?overview=full&geometries=geojson', { signal });
+    if (!res.ok) throw new Error('route ' + res.status);
+    const j = await res.json();
+    if (j.code !== 'Ok' || !j.routes[0]) throw new Error(String(j.code));
+    const rt = j.routes[0]; dist += rt.distance; dur += rt.duration;
+    for (const c of rt.geometry.coordinates) line.push([c[1], c[0]]);
+  }
+  const out = { line, dist, dur }; cache.set(key, out); return out;
+}
+function drawLine(line, dashed) {
+  L.polyline(line, { color: '#ffffff', weight: 10, opacity: .95, lineJoin: 'round', lineCap: 'round' }).addTo(routeLayer);
+  L.polyline(line, { color: ROUTE, weight: 6, opacity: 1, lineJoin: 'round', lineCap: 'round', dashArray: dashed ? '1 11' : null }).addTo(routeLayer);
+}
+function updateRoute() { clearTimeout(routeTimer); routeTimer = setTimeout(doRoute, 350); }
+async function doRoute() {
+  if (routeAbort) routeAbort.abort();
+  const ctl = new AbortController(); routeAbort = ctl;
+  routeLayer.clearLayers(); lastRes = null; lastFail = false;
+  const r = cur();
+  if (!r || r.stops.length < 2) { renderSummary(); return; }
+  const pts = r.stops.map(s => [s.lat, s.lng]);
+  try {
+    const res = await roadRoute(pts, ctl.signal);
+    if (ctl.signal.aborted) return;
+    routeLayer.clearLayers(); drawLine(res.line, false); lastRes = res;
+  } catch {
+    if (ctl.signal.aborted) return;
+    routeLayer.clearLayers(); drawLine(pts, true); lastFail = true;
+  }
+  renderSummary();
+}
+const miles = m => (m / 1609.344).toFixed(1);
+const mins = s => { const m = Math.max(1, Math.round(s / 60)); return m < 60 ? m + ' min' : Math.floor(m / 60) + ' h ' + String(m % 60).padStart(2, '0') + ' min'; };
+function renderSummary() {
+  const el = $('#summary'); el.replaceChildren();
+  const r = cur(); if (!r) return;
+  let t = r.stops.length + (r.stops.length === 1 ? ' drop' : ' drops');
+  if (lastRes) t += ' · ' + miles(lastRes.dist) + ' mi · ' + mins(lastRes.dur);
+  if (carrier) t += ' · ' + r.stops.filter(s => done.has(s.id)).length + ' delivered';
+  el.append(h('span', { text: t }));
+  if (lastFail) el.append(h('span', { class: 'warn', text: 'Road routing unavailable. Showing straight lines.' }));
+}
+
+/* ---------- list ---------- */
+function armed(btn, idle, armedText, fn) {
+  let t;
+  btn.addEventListener('click', () => {
+    if (btn.dataset.armed) { clearTimeout(t); delete btn.dataset.armed; btn.classList.remove('armed'); btn.textContent = idle; fn(); return; }
+    btn.dataset.armed = '1'; btn.classList.add('armed'); btn.textContent = armedText;
+    t = setTimeout(() => { delete btn.dataset.armed; btn.classList.remove('armed'); btn.textContent = idle; }, 3000);
+  });
+}
+function stopsChanged() { renderList(); drawMarkers(); updateRoute(); renderSummary(); }
+function focusStop(i) {
+  const m = markerRefs[i]; if (!m) return;
+  map.setView(m.getLatLng(), Math.max(map.getZoom(), 16)); m.openPopup();
+  if (window.matchMedia('(max-width:760px)').matches) $('#map').scrollIntoView({ block: 'nearest' });
+}
+function move(i, d) {
+  const r = cur(), j = i + d; if (!r || j < 0 || j >= r.stops.length) return;
+  [r.stops[i], r.stops[j]] = [r.stops[j], r.stops[i]]; save(); stopsChanged();
+}
+function renderList() {
+  const r = cur(), ol = $('#stops'); ol.replaceChildren(); if (!r) return;
+  if (!r.stops.length) {
+    ol.append(h('li', { class: 'empty', text: carrier ? 'This route has no drops yet.' : 'No drops yet. Search an address above, or turn on “Tap map to add a drop” and tap where the package goes.' }));
+    return;
+  }
+  r.stops.forEach((s, i) => ol.append(carrier ? carrierItem(s, i) : dispatcherItem(s, i, r)));
+}
+function dispatcherItem(s, i, r) {
+  const label = h('input', { class: 'label', value: s.label, maxlength: 80, 'aria-label': 'Drop ' + (i + 1) + ' name' });
+  const addr = h('input', { class: 'addr', 'data-id': s.id, value: s.address, maxlength: 300, placeholder: 'Address or unit', 'aria-label': 'Drop ' + (i + 1) + ' address' });
+  const note = h('input', { class: 'note', value: s.note, maxlength: 500, placeholder: 'Note for the carrier (gate code, leave at door)', 'aria-label': 'Drop ' + (i + 1) + ' note' });
+  label.addEventListener('input', () => { s.label = label.value; save(); });
+  addr.addEventListener('input', () => { s.address = addr.value; save(); });
+  note.addEventListener('input', () => { s.note = note.value; save(); });
+  const del = h('button', { type: 'button', class: 'ico', title: 'Remove drop', 'aria-label': 'Remove drop ' + (i + 1) }, '✕');
+  armed(del, '✕', 'Sure?', () => { r.stops.splice(i, 1); save(); stopsChanged(); });
+  return h('li', { class: 'stop' },
+    h('div', { class: 'num', text: String(i + 1) }),
+    h('div', { class: 'fields' }, label, addr, note),
+    h('div', { class: 'acts' },
+      h('button', { type: 'button', class: 'ico', title: 'Move up', 'aria-label': 'Move drop ' + (i + 1) + ' up', disabled: i === 0, onclick: () => move(i, -1) }, '▲'),
+      h('button', { type: 'button', class: 'ico', title: 'Move down', 'aria-label': 'Move drop ' + (i + 1) + ' down', disabled: i === r.stops.length - 1, onclick: () => move(i, 1) }, '▼'),
+      h('button', { type: 'button', class: 'ico', title: 'Show on map', 'aria-label': 'Show drop ' + (i + 1) + ' on map', onclick: () => focusStop(i) }, '◎'),
+      del));
+}
+function carrierItem(s, i) {
+  const isDone = done.has(s.id);
+  const cb = h('input', { type: 'checkbox', 'aria-label': 'Drop ' + (i + 1) + ' delivered', checked: isDone });
+  const li = h('li', { class: 'stop' + (isDone ? ' done' : '') });
+  cb.addEventListener('change', () => {
+    if (cb.checked) done.add(s.id); else done.delete(s.id);
+    lsSet(LS_DONE, JSON.stringify([...done])); li.classList.toggle('done', cb.checked); drawMarkers(); renderSummary();
+  });
+  const dest = 'https://www.google.com/maps/dir/?api=1&destination=' + s.lat + ',' + s.lng;
+  const fields = h('div', { class: 'fields', onclick: () => focusStop(i) }, h('div', { class: 'label-text', text: s.label || ('Drop ' + (i + 1)) }));
+  if (s.address) fields.append(h('div', { class: 'addr-text', text: s.address }));
+  if (s.note) fields.append(h('div', { class: 'note-text', text: s.note }));
+  li.append(h('div', { class: 'chk' }, cb), h('div', { class: 'num', text: String(i + 1) }), fields,
+    h('a', { class: 'nav', href: dest, target: '_blank', rel: 'noopener', 'aria-label': 'Directions to drop ' + (i + 1) }, 'Navigate'));
+  return li;
+}
+
+/* ---------- routes ---------- */
+function renderRouteBar() {
+  const sel = $('#routeSel'); sel.replaceChildren();
+  routes().forEach(r => sel.append(h('option', { value: r.id, text: r.name || 'Route' })));
+  sel.value = cur() ? cur().id : '';
+  if (!carrier && cur()) $('#routeName').value = cur().name;
+}
+function renderAll() { renderRouteBar(); renderList(); drawMarkers(); renderSummary(); doRoute(); }
+function switchRoute(id) { activeId = id; renderAll(); fitRoute(); }
+
+/* ---------- search + add (dispatcher) ---------- */
+function addStop(p) {
+  const r = cur(); if (!r) return null;
+  const s = { id: uid(), lat: p.lat, lng: p.lng, label: p.label || ('Drop ' + (r.stops.length + 1)), address: p.address || '', note: '' };
+  r.stops.push(s); save(); stopsChanged();
+  if (!map.getBounds().contains([s.lat, s.lng])) map.panTo([s.lat, s.lng]);
+  return s;
+}
+async function reverse(lat, lng) {
+  try { const r = await fetch('https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=' + lat + '&lon=' + lng); const j = await r.json(); return j.display_name || ''; }
+  catch { return ''; }
+}
+let tapMode = false;
+function setTap(on) { tapMode = on; const b = $('#tapMode'); b.setAttribute('aria-pressed', String(on)); b.textContent = 'Tap map to add a drop: ' + (on ? 'on' : 'off'); map.getContainer().style.cursor = on ? 'crosshair' : ''; }
+
+function initDispatcher() {
+  $('#routeName').addEventListener('input', e => { const r = cur(); if (!r) return; r.name = e.target.value; save(); const o = $('#routeSel').selectedOptions[0]; if (o) o.textContent = r.name || 'Route'; });
+  $('#newRoute').addEventListener('click', () => {
+    const r = { id: uid(), name: 'Route ' + (state.routes.length + 1), stops: [] };
+    state.routes.push(r); save(); activeId = r.id; renderAll(); $('#routeName').focus(); $('#routeName').select();
+  });
+  armed($('#delRoute'), 'Delete route', 'Tap again to delete', () => {
+    state.routes = state.routes.filter(r => r.id !== activeId);
+    if (!state.routes.length) state.routes.push({ id: uid(), name: 'Route 1', stops: [] });
+    save(); activeId = state.routes[0].id; renderAll(); fitRoute();
+  });
+  $('#tapMode').addEventListener('click', () => setTap(!tapMode));
+  map.on('click', async e => {
+    if (!tapMode) return;
+    const s = addStop({ lat: e.latlng.lat, lng: e.latlng.lng }); if (!s) return;
+    const a = await reverse(s.lat, s.lng);
+    if (a && !s.address) { s.address = a; save(); const inp = document.querySelector('.addr[data-id="' + s.id + '"]'); if (inp) inp.value = a; }
+  });
+  $('#searchForm').addEventListener('submit', async e => {
+    e.preventDefault();
+    const q = $('#q').value.trim(), ul = $('#results'); ul.replaceChildren(); if (!q) return;
+    ul.append(h('li', { class: 'msg', text: 'Searching…' }));
+    try {
+      const res = await fetch('https://nominatim.openstreetmap.org/search?format=jsonv2&limit=5&q=' + encodeURIComponent(q));
+      const list = await res.json(); ul.replaceChildren();
+      if (!list.length) { ul.append(h('li', { class: 'msg', text: 'No match. Try adding a city or ZIP code.' })); return; }
+      list.forEach(it => ul.append(h('li', {}, h('button', { type: 'button', onclick: () => {
+        const lat = Number(it.lat), lng = Number(it.lon);
+        addStop({ lat, lng, label: String(it.display_name).split(',')[0], address: String(it.display_name) });
+        map.setView([lat, lng], Math.max(map.getZoom(), 16));
+        ul.replaceChildren(); $('#q').value = '';
+      } }, String(it.display_name)))));
+    } catch { ul.replaceChildren(h('li', { class: 'msg', text: 'Search is unavailable right now. Check your connection, or tap the map to place the drop.' })); }
+  });
+  initShare();
+}
+
+/* ---------- share dialog ---------- */
+function initShare() {
+  const dlg = $('#share');
+  async function refreshLink() {
+    const base = $('#baseUrl').value.trim(), out = $('#linkOut'), info = $('#linkInfo'), copy = $('#copyLink');
+    const ids = [...document.querySelectorAll('#shareRoutes input:checked')].map(i => i.value);
+    out.value = ''; copy.disabled = true;
+    if (!/^https?:\/\//i.test(base)) { info.textContent = 'Paste the web address where this app is hosted.'; return; }
+    if (!ids.length) { info.textContent = 'Pick at least one route.'; return; }
+    lsSet(LS_BASE, base);
+    const link = await makeLink(base.split('#')[0], ids);
+    out.value = link; copy.disabled = false;
+    info.textContent = link.length.toLocaleString() + ' characters' + (link.length > 6000 ? '. Long: some chat apps may cut it off, so share fewer routes per link.' : '');
+  }
+  $('#shareBtn').addEventListener('click', () => {
+    const box = $('#shareRoutes'); box.replaceChildren();
+    state.routes.forEach(r => box.append(h('label', { class: 'pick' }, h('input', { type: 'checkbox', value: r.id, checked: true, onchange: refreshLink }), h('span', { text: r.name + ' (' + r.stops.length + ')' }))));
+    const base = lsGet(LS_BASE) || (location.protocol === 'file:' ? '' : location.href.split('#')[0]);
+    $('#baseUrl').value = base; $('#backupMsg').textContent = 'Restoring replaces every route in this browser.';
+    dlg.showModal(); refreshLink();
+  });
+  $('#baseUrl').addEventListener('input', refreshLink);
+  $('#closeShare').addEventListener('click', () => dlg.close());
+  $('#copyLink').addEventListener('click', async () => {
+    const out = $('#linkOut'), b = $('#copyLink');
+    try { await navigator.clipboard.writeText(out.value); b.textContent = 'Copied'; }
+    catch { out.focus(); out.select(); b.textContent = 'Select and copy'; }
+    setTimeout(() => { b.textContent = 'Copy link'; }, 1800);
+  });
+  $('#backupBtn').addEventListener('click', () => {
+    const blob = new Blob([JSON.stringify({ app: 'drop-routes', v: 1, routes: state.routes }, null, 1)], { type: 'application/json' });
+    const a = h('a', { href: URL.createObjectURL(blob), download: 'drop-routes-backup.json' });
+    document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 1500);
+  });
+  $('#restoreFile').addEventListener('change', async e => {
+    const f = e.target.files[0]; if (!f) return;
+    try {
+      const rs = cleanRoutes(JSON.parse(await f.text()).routes); if (!rs.length) throw new Error('empty');
+      state.routes = rs; save(); activeId = rs[0].id; renderAll(); fitRoute();
+      $('#backupMsg').textContent = 'Restored ' + rs.length + (rs.length === 1 ? ' route.' : ' routes.');
+    } catch { $('#backupMsg').textContent = 'That file is not a Drop Routes backup.'; }
+    e.target.value = '';
+  });
+}
+
+/* ---------- my location ---------- */
+let watchId = null, meDot = null, meRing = null, centered = false;
+$('#locBtn').addEventListener('click', () => {
+  const b = $('#locBtn');
+  if (watchId != null) { navigator.geolocation.clearWatch(watchId); watchId = null; if (meDot) { map.removeLayer(meDot); map.removeLayer(meRing); meDot = meRing = null; } b.setAttribute('aria-pressed', 'false'); centered = false; return; }
+  if (!navigator.geolocation) { b.textContent = 'Location unavailable'; return; }
+  b.setAttribute('aria-pressed', 'true');
+  watchId = navigator.geolocation.watchPosition(p => {
+    const ll = [p.coords.latitude, p.coords.longitude];
+    if (!meDot) { meRing = L.circle(ll, { radius: p.coords.accuracy, color: '#e8590c', weight: 1, fillOpacity: .12 }).addTo(map); meDot = L.circleMarker(ll, { radius: 8, color: '#fff', weight: 3, fillColor: '#e8590c', fillOpacity: 1 }).addTo(map); }
+    else { meDot.setLatLng(ll); meRing.setLatLng(ll); meRing.setRadius(p.coords.accuracy); }
+    if (!centered) { centered = true; map.setView(ll, Math.max(map.getZoom(), 15)); }
+  }, () => { watchId = null; b.setAttribute('aria-pressed', 'false'); b.textContent = 'Location blocked'; setTimeout(() => { b.textContent = 'My location'; }, 2500); }, { enableHighAccuracy: true, maximumAge: 5000 });
+});
+
+/* ---------- start ---------- */
+(async () => {
+  shared = await readShared();
+  if (shared && shared.error) { document.querySelector('main').replaceWith(h('div', { class: 'fatal', text: 'This link looks damaged. Ask the sender for a new one.' })); $('#badge').textContent = 'Carrier'; document.body.classList.add('carrier'); return; }
+  carrier = !!shared;
+  document.body.classList.toggle('carrier', carrier);
+  $('#badge').textContent = carrier ? 'Carrier' : 'Dispatcher';
+  if (carrier) {
+    try { done = new Set(JSON.parse(lsGet(LS_DONE) || '[]')); } catch { done = new Set(); }
+    if (!shared.routes.length) shared.routes.push({ id: 'none', name: 'No routes', stops: [] });
+    if (shared.t) $('#sentAt').textContent = 'Sent ' + new Date(shared.t).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' });
+    $('#routeSel').addEventListener('change', e => switchRoute(e.target.value));
+    window.addEventListener('hashchange', () => location.reload());
+  } else {
+    let saved = null; try { saved = JSON.parse(lsGet(LS) || 'null'); } catch {}
+    state.routes = cleanRoutes(saved && saved.routes);
+    if (!state.routes.length) state.routes.push({ id: uid(), name: 'Route 1', stops: [] });
+    $('#routeSel').addEventListener('change', e => switchRoute(e.target.value));
+    initDispatcher();
+  }
+  activeId = routes()[0].id;
+  renderAll(); fitRoute();
+  setTimeout(() => map.invalidateSize(), 0);
+  window.addEventListener('resize', () => map.invalidateSize());
+})();
+})();
+</script>
+</body>
+</html>
